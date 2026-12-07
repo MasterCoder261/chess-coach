@@ -8,7 +8,7 @@ Chess Coach is an installable web-app prototype for tracking an over-the-board g
 2. Tap **Start camera**, allow camera access, then tap **Calibrate board**.
 3. Tap the four board corners clockwise: top-left (`a8`), top-right (`h8`), bottom-right (`h1`), bottom-left (`a1`).
 4. The tracked game starts from the standard opening position. Tap **Capture board baseline** only when the real board matches it (manually enter earlier moves first if joining a game in progress). Capturing a baseline does not recognize the pieces; it records an image for later move comparison.
-5. The camera view marks the suggested source square green (**FROM**) and destination square yellow (**TO**). Tap **Watch for moves** to track both players: after a stable, unambiguous legal move, the app updates the tracked position and suggests the next move. If more than one move could match, choose the correct confirmation. **Check for move** performs a one-time scan and asks you to confirm.
+5. Tap **Watch for moves** to track both players: after a stable, unambiguous legal move, the app updates the tracked position. **Suggest move** also takes a short camera scan before choosing a move, so you can tap it after the opponent moves. The camera view marks the suggested source square green (**FROM**) and destination square yellow (**TO**). If more than one move could match, choose the correct confirmation.
 
 Camera frames are processed locally in the browser. The prototype compares changed square images against legal moves; it does not identify piece shapes or reconstruct an arbitrary mid-game position. Keep lighting and camera position steady. If you enter a move by tapping the tracked board, capture a new baseline before the next camera check.
 

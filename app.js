@@ -117,7 +117,7 @@ import {
           <button id="undo-button">Undo</button>
           <button id="reset-button">Reset board</button>
         </div>
-        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. The suggested move appears on the camera view: green FROM and yellow TO. Capture a camera baseline, then tap Watch for moves to track both players automatically.</p>
+        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. Capture a camera baseline, then tap Watch for moves to track both players. Suggest move also scans the camera before choosing a move.</p>
         <div class="status" id="camera-status" role="status" aria-live="polite"></div>
         <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
@@ -152,7 +152,7 @@ import {
   function xy(square) { return [square % 8, Math.floor(square / 8)]; }
   function squareName(square) { const [x, y] = xy(square); return FILES[x] + (y + 1); }
   function setCameraStatus(message) {
-    cameraStatusEl.textContent = message;
+    if (cameraStatusEl.textContent !== message) cameraStatusEl.textContent = message;
   }
   function updateCameraControls() {
     calibrateButton.disabled = !game.camera;
@@ -604,6 +604,10 @@ import {
     stopCameraWatchTimer();
     detectedMovesEl.replaceChildren();
     const changedNames = changed.map(squareName).join(", ");
+    game.suggestion = null;
+    moveEl.textContent = "Confirm camera move";
+    statusEl.textContent = "Choose the move that matches the physical board to update the tracked position.";
+    drawCalibrationOverlay();
     setCameraStatus(`Possible move${candidates.length > 1 ? "s" : ""} from changes at ${changedNames}. Confirm the move you saw on the real board.`);
     for (const candidate of candidates) {
       const button = document.createElement("button");
@@ -639,6 +643,10 @@ import {
         setCameraStatus(changed.length === 0
           ? "No clear board changes found. Make sure the move is complete, hands are clear, and the camera has not moved."
           : `Changes on ${changed.length} squares. Wait for hands to leave the board, keep the camera still, then check again.`);
+      } else {
+        setCameraStatus(changed.length === 0
+          ? "No changed squares detected yet. Make a move, then keep hands out of the camera view."
+          : `Changes on ${changed.length} squares. Clear hands and hold the camera steady.`);
       }
       return;
     }
@@ -650,6 +658,13 @@ import {
       if (!requireStable) {
         const names = changed.map(squareName).join(", ");
         setCameraStatus(`Changed squares: ${names}. No legal move matches the tracked position. Correct the position or recalibrate, then try again.`);
+      } else {
+        const names = changed.map(squareName).join(", ");
+        game.suggestion = null;
+        moveEl.textContent = "Camera move not matched";
+        statusEl.textContent = "The camera changes do not match a legal move from the tracked position. Correct the position or recalibrate.";
+        drawCalibrationOverlay();
+        setCameraStatus(`Changes at ${names} do not match a legal move from the tracked position. Correct the position or recalibrate, then capture a new baseline.`);
       }
       return;
     }
@@ -676,7 +691,10 @@ import {
         showDetectedMoves(currentFingerprint, changed, candidates);
       }
     } else {
-      setCameraStatus("A possible move is visible. Waiting briefly for the board and camera to settle...");
+      const description = candidates.length === 1
+        ? describeMove(candidates[0].move)
+        : `${candidates.length} possible moves`;
+      setCameraStatus(`${description} detected. Hold the camera steady briefly...`);
     }
   }
   function checkCameraForMove() {
@@ -760,6 +778,42 @@ import {
     renderBoard();
     drawCalibrationOverlay();
   }
+  async function suggestFromCamera() {
+    const suggestButton = root.querySelector("#suggest-button");
+    if (!game.camera || !cameraBoard.corners || !cameraBoard.baseline) {
+      refreshSuggestion();
+      setCameraStatus(!game.camera
+        ? "Start the camera, calibrate the board, and capture a baseline before scanning."
+        : !cameraBoard.corners
+          ? "Calibrate the board before scanning the camera."
+          : "Capture a new camera baseline before scanning.");
+      return;
+    }
+    if (cameraBoard.pendingFingerprint) {
+      setCameraStatus("Confirm or ignore the detected camera move before scanning again.");
+      return;
+    }
+
+    const previousHistoryLength = game.history.length;
+    suggestButton.disabled = true;
+    suggestButton.textContent = "Scanning camera...";
+    stopCameraWatchTimer();
+    cameraBoard.watchObservation = null;
+    cameraBoard.watchStableCount = 0;
+    try {
+      for (let sample = 0; sample < 3; sample++) {
+        evaluateCameraFingerprint(captureCameraFingerprint(), true);
+        if (game.history.length !== previousHistoryLength || cameraBoard.pendingFingerprint) break;
+        if (sample < 2) await new Promise(resolve => window.setTimeout(resolve, 400));
+      }
+    } catch (error) {
+      setCameraStatus(`Could not scan the camera: ${error.message}`);
+    } finally {
+      suggestButton.disabled = false;
+      suggestButton.textContent = "Suggest move";
+      startCameraWatchTimer();
+    }
+  }
   function onSquare(square) {
     const piece = game.board[square];
     if (game.selected >= 0) {
@@ -772,14 +826,8 @@ import {
     game.selected = piece && color(piece) === game.turn ? square : -1;
     renderBoard();
   }
-  root.querySelector("#suggest-button").addEventListener("click", () => {
-    refreshSuggestion();
-    if (game.suggestion) {
-      statusEl.textContent = `${describeMove(game.suggestion)} is marked on the camera view: green FROM, yellow TO.`;
-      if (!game.camera || !cameraBoard.corners) {
-        setCameraStatus("Start the camera and calibrate the board to see the move highlighted in the preview.");
-      }
-    }
+  root.querySelector("#suggest-button").addEventListener("click", async () => {
+    await suggestFromCamera();
     root.querySelector("#video-box").scrollIntoView({ behavior: "auto", block: "center" });
   });
   window.addEventListener("beforeinstallprompt", event => {
