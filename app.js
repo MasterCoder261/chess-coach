@@ -119,7 +119,7 @@ import {
           <button id="reset-button">Reset board</button>
         </div>
         <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
-        <div class="status" id="camera-status" role="status" aria-live="polite">Camera is off. Tap Start camera and allow access to see the live view.</div>
+        <div class="status" id="camera-status" role="status" aria-live="polite"></div>
         <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
           <div class="section-title">Your suggested move</div>
@@ -787,10 +787,11 @@ import {
       cameraBoard.pendingFingerprint = null;
       detectedMovesEl.replaceChildren();
       button.textContent = "Start camera";
-      setCameraStatus("Camera stopped. Start it again and recalibrate when ready.");
+      setCameraStatus("");
       updateCameraControls();
       return;
     }
+    setCameraStatus("");
     let stream;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -803,7 +804,6 @@ import {
       game.camera = stream;
       button.textContent = "Stop camera";
       overlayCanvas.hidden = false;
-      setCameraStatus("Camera ready. Calibrate the board corners to begin.");
       drawCalibrationOverlay();
       updateCameraControls();
     } catch (error) {
