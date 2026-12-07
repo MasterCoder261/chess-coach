@@ -1,3 +1,9 @@
+import {
+  findChangedSquares,
+  interpolateBoardPoint,
+  matchChangedSquares
+} from "./vision.js";
+
 (() => {
   "use strict";
 
@@ -21,6 +27,19 @@
     suggestion: null,
     history: [],
     camera: null
+  };
+  const cameraBoard = {
+    corners: null,
+    calibrationPoints: [],
+    calibrating: false,
+    baseline: null,
+    pendingFingerprint: null,
+    watchRequested: false,
+    watchTimer: null,
+    watchObservation: null,
+    watchStableCount: 0,
+    watchFingerprint: null,
+    frameCanvas: document.createElement("canvas")
   };
 
   const root = document.createElement("main");
@@ -52,7 +71,9 @@
       #chess-coach .rank{left:4px;top:3px}
       #chess-coach .board-note{color:var(--muted);font-size:12px;margin:12px 2px 0}
       #chess-coach .video-box{position:relative;aspect-ratio:4/3;background:#0d110f;border-radius:12px;overflow:hidden;margin:12px 0}
-      #chess-coach video{width:100%;height:100%;object-fit:cover}
+      #chess-coach video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+      #chess-coach .calibration-overlay{position:absolute;inset:0;width:100%;height:100%;z-index:2;touch-action:none}
+      #chess-coach .calibration-overlay.calibrating{cursor:crosshair}
       #chess-coach .video-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--muted);font-size:14px}
       #chess-coach .section-title{font-size:17px;font-weight:700;margin:0 0 8px}
       #chess-coach .status{font-size:14px;line-height:1.5;color:#d9e0da;min-height:44px}
@@ -80,19 +101,27 @@
     <div class="layout">
       <section class="panel">
         <div class="board-wrap"><div class="board" id="board" role="grid" aria-label="Chess board"></div></div>
-        <p class="board-note">Tap a piece, then its destination. Enter your opponent's move here to update the position.</p>
+        <p class="board-note">Tap a piece, then its destination to update the digital position manually.</p>
       </section>
       <aside class="panel">
         <h2 class="section-title">Camera view</h2>
-        <div class="video-box">
+        <div class="video-box" id="video-box">
           <video id="video" autoplay muted playsinline hidden></video>
-          <div class="video-empty" id="video-empty">Camera preview only<br>Keep the full board in view</div>
+          <canvas id="calibration-overlay" class="calibration-overlay" hidden></canvas>
+          <div class="video-empty" id="video-empty">Start the camera to begin<br>Allow camera access when asked</div>
         </div>
         <div class="controls">
           <button class="primary" id="camera-button">Start camera</button>
+          <button id="calibrate-button" disabled>Calibrate board</button>
+          <button id="capture-position-button" disabled>Capture position</button>
+          <button id="watch-button" disabled>Watch for moves</button>
+          <button id="detect-move-button" disabled>Check for move</button>
           <button id="undo-button">Undo</button>
           <button id="reset-button">Reset board</button>
         </div>
+        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
+        <div class="status" id="camera-status" role="status" aria-live="polite"></div>
+        <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
           <div class="section-title">Your suggested move</div>
           <div class="move" id="move-label">Waiting for position</div>
@@ -103,18 +132,148 @@
           <select id="player-side"><option value="w">White</option><option value="b">Black</option></select>
           <button class="primary" id="suggest-button">Suggest move</button>
         </div>
-        <p class="small">This prototype keeps the board in sync through taps; it does not yet recognize pieces or moves from the camera. Suggestions use a lightweight local heuristic, not a tournament-strength engine.</p>
+        <p class="small">Camera move detection compares changed board squares with legal moves from the digital position; it does not identify piece types. Confirm every detected move. Suggestions use a lightweight local heuristic, not a tournament-strength engine.</p>
       </aside>
     </div>`;
 
   const boardEl = root.querySelector("#board");
   const statusEl = root.querySelector("#status");
   const moveEl = root.querySelector("#move-label");
+  const videoEl = root.querySelector("#video");
+  const overlayCanvas = root.querySelector("#calibration-overlay");
+  const overlayContext = overlayCanvas.getContext("2d");
+  const cameraStatusEl = root.querySelector("#camera-status");
+  const detectedMovesEl = root.querySelector("#detected-moves");
+  const calibrateButton = root.querySelector("#calibrate-button");
+  const capturePositionButton = root.querySelector("#capture-position-button");
+  const watchButton = root.querySelector("#watch-button");
+  const detectMoveButton = root.querySelector("#detect-move-button");
   let pendingInstallPrompt = null;
 
   function color(piece) { return piece && (piece === piece.toUpperCase() ? "w" : "b"); }
   function xy(square) { return [square % 8, Math.floor(square / 8)]; }
   function squareName(square) { const [x, y] = xy(square); return FILES[x] + (y + 1); }
+  function setCameraStatus(message) {
+    cameraStatusEl.textContent = message;
+  }
+  function updateCameraControls() {
+    calibrateButton.disabled = !game.camera;
+    capturePositionButton.disabled = !game.camera || !cameraBoard.corners || cameraBoard.calibrating;
+    watchButton.disabled = !game.camera || !cameraBoard.baseline;
+    watchButton.textContent = cameraBoard.watchRequested ? "Stop watching" : "Watch for moves";
+    detectMoveButton.disabled = !game.camera || !cameraBoard.corners || !cameraBoard.baseline;
+  }
+  function videoMapping() {
+    const rect = overlayCanvas.getBoundingClientRect();
+    if (!videoEl.videoWidth || !videoEl.videoHeight || !rect.width || !rect.height) return null;
+    const scale = Math.min(rect.width / videoEl.videoWidth, rect.height / videoEl.videoHeight);
+    return {
+      rect,
+      scale,
+      offsetX: (rect.width - videoEl.videoWidth * scale) / 2,
+      offsetY: (rect.height - videoEl.videoHeight * scale) / 2
+    };
+  }
+  function sourceToDisplay(point, mapping) {
+    return {
+      x: mapping.offsetX + point.x * mapping.scale,
+      y: mapping.offsetY + point.y * mapping.scale
+    };
+  }
+  function displayToSource(clientX, clientY) {
+    const mapping = videoMapping();
+    if (!mapping) return null;
+    const x = clientX - mapping.rect.left - mapping.offsetX;
+    const y = clientY - mapping.rect.top - mapping.offsetY;
+    const sourceX = x / mapping.scale;
+    const sourceY = y / mapping.scale;
+    if (sourceX < 0 || sourceY < 0 || sourceX >= videoEl.videoWidth || sourceY >= videoEl.videoHeight) return null;
+    return { x: sourceX, y: sourceY };
+  }
+  function drawCalibrationOverlay() {
+    const rect = overlayCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1);
+    const width = Math.round(rect.width * pixelRatio);
+    const height = Math.round(rect.height * pixelRatio);
+    if (overlayCanvas.width !== width || overlayCanvas.height !== height) {
+      overlayCanvas.width = width;
+      overlayCanvas.height = height;
+    }
+    overlayContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    overlayContext.clearRect(0, 0, rect.width, rect.height);
+    const mapping = videoMapping();
+    if (!mapping) return;
+
+    const points = cameraBoard.corners || cameraBoard.calibrationPoints;
+    const displayed = points.map(point => sourceToDisplay(point, mapping));
+    if (displayed.length > 1) {
+      overlayContext.beginPath();
+      overlayContext.moveTo(displayed[0].x, displayed[0].y);
+      for (let index = 1; index < displayed.length; index++) {
+        overlayContext.lineTo(displayed[index].x, displayed[index].y);
+      }
+      if (cameraBoard.corners) overlayContext.closePath();
+      overlayContext.strokeStyle = "#b7ed76";
+      overlayContext.lineWidth = 3;
+      overlayContext.stroke();
+    }
+    displayed.forEach((point, index) => {
+      overlayContext.beginPath();
+      overlayContext.arc(point.x, point.y, 7, 0, Math.PI * 2);
+      overlayContext.fillStyle = "#b7ed76";
+      overlayContext.fill();
+      overlayContext.fillStyle = "#101512";
+      overlayContext.font = "bold 12px system-ui";
+      overlayContext.textAlign = "center";
+      overlayContext.textBaseline = "middle";
+      overlayContext.fillText(String(index + 1), point.x, point.y);
+    });
+  }
+  function captureCameraFingerprint() {
+    if (!game.camera || !cameraBoard.corners || videoEl.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      throw new Error("Start the camera and calibrate all four board corners first.");
+    }
+    const sourceWidth = videoEl.videoWidth;
+    const sourceHeight = videoEl.videoHeight;
+    const scale = Math.min(1, 640 / Math.max(sourceWidth, sourceHeight));
+    const width = Math.max(1, Math.round(sourceWidth * scale));
+    const height = Math.max(1, Math.round(sourceHeight * scale));
+    const frameCanvas = cameraBoard.frameCanvas;
+    if (frameCanvas.width !== width || frameCanvas.height !== height) {
+      frameCanvas.width = width;
+      frameCanvas.height = height;
+    }
+    const frameContext = frameCanvas.getContext("2d", { willReadFrequently: true });
+    frameContext.drawImage(videoEl, 0, 0, width, height);
+    const pixels = frameContext.getImageData(0, 0, width, height).data;
+    const gridSize = 12;
+    const inset = 0.18;
+    const span = 1 - inset * 2;
+    const fingerprint = new Array(64);
+
+    for (let row = 0; row < 8; row++) {
+      for (let file = 0; file < 8; file++) {
+        const samples = new Uint8Array(gridSize * gridSize * 3);
+        let output = 0;
+        for (let sampleY = 0; sampleY < gridSize; sampleY++) {
+          for (let sampleX = 0; sampleX < gridSize; sampleX++) {
+            const u = (file + inset + span * (sampleX + 0.5) / gridSize) / 8;
+            const v = (row + inset + span * (sampleY + 0.5) / gridSize) / 8;
+            const point = interpolateBoardPoint(cameraBoard.corners, u, v);
+            const x = Math.max(0, Math.min(width - 1, Math.round(point.x * scale)));
+            const y = Math.max(0, Math.min(height - 1, Math.round(point.y * scale)));
+            const offset = (y * width + x) * 4;
+            samples[output++] = pixels[offset];
+            samples[output++] = pixels[offset + 1];
+            samples[output++] = pixels[offset + 2];
+          }
+        }
+        fingerprint[file + (7 - row) * 8] = samples;
+      }
+    }
+    return fingerprint;
+  }
   function clonePosition() {
     return {
       board: game.board.slice(),
@@ -315,11 +474,191 @@
       board: game.board.slice(), turn: game.turn, castling: { ...game.castling }, ep: game.ep
     });
   }
+  function commitMove(move, nextFingerprint = null) {
+    saveHistory();
+    const next = apply(clonePosition(), move);
+    game.board = next.board;
+    game.turn = next.turn;
+    game.castling = next.castling;
+    game.ep = next.ep;
+    game.selected = -1;
+    cameraBoard.baseline = nextFingerprint;
+    cameraBoard.pendingFingerprint = null;
+    detectedMovesEl.replaceChildren();
+    cameraBoard.watchObservation = null;
+    cameraBoard.watchStableCount = 0;
+    if (nextFingerprint) startCameraWatchTimer();
+    else stopWatching();
+    if (cameraBoard.corners) {
+      setCameraStatus(nextFingerprint
+        ? "Move confirmed. The camera is ready to check the next move."
+        : "Move entered on the digital board. Capture this position before checking the camera again.");
+    }
+    updateCameraControls();
+    refreshSuggestion();
+  }
+  function confirmDetectedMove(move) {
+    if (!cameraBoard.pendingFingerprint) {
+      setCameraStatus("That camera result has expired. Check the board again.");
+      return;
+    }
+    commitMove(move, cameraBoard.pendingFingerprint);
+  }
+  function stopCameraWatchTimer() {
+    if (cameraBoard.watchTimer !== null) {
+      window.clearInterval(cameraBoard.watchTimer);
+      cameraBoard.watchTimer = null;
+    }
+  }
+  function stopWatching() {
+    cameraBoard.watchRequested = false;
+    stopCameraWatchTimer();
+    cameraBoard.watchObservation = null;
+    cameraBoard.watchStableCount = 0;
+  }
+  function startCameraWatchTimer() {
+    if (!cameraBoard.watchRequested || !cameraBoard.baseline || cameraBoard.pendingFingerprint ||
+        cameraBoard.watchTimer !== null) return;
+    cameraBoard.watchTimer = window.setInterval(watchCameraFrame, 900);
+  }
+  function showDetectedMoves(currentFingerprint, changed, candidates) {
+    cameraBoard.pendingFingerprint = currentFingerprint;
+    stopCameraWatchTimer();
+    detectedMovesEl.replaceChildren();
+    const changedNames = changed.map(squareName).join(", ");
+    setCameraStatus(`Possible move${candidates.length > 1 ? "s" : ""} from changes at ${changedNames}. Confirm the move you saw on the real board.`);
+    for (const candidate of candidates) {
+      const button = document.createElement("button");
+      button.className = "primary";
+      button.type = "button";
+      button.textContent = `Confirm ${describeMove(candidate.move)}`;
+      button.addEventListener("click", () => confirmDetectedMove(candidate.move));
+      detectedMovesEl.append(button);
+    }
+    const ignoreButton = document.createElement("button");
+    ignoreButton.type = "button";
+    ignoreButton.textContent = "Ignore result";
+    ignoreButton.addEventListener("click", () => {
+      cameraBoard.pendingFingerprint = null;
+      detectedMovesEl.replaceChildren();
+      cameraBoard.watchObservation = null;
+      cameraBoard.watchStableCount = 0;
+      setCameraStatus(cameraBoard.watchRequested
+        ? "Result ignored. The camera will keep watching from the last confirmed position."
+        : "Result ignored. Use Check for move or start Watch for moves when ready.");
+      startCameraWatchTimer();
+      updateCameraControls();
+    });
+    detectedMovesEl.append(ignoreButton);
+    updateCameraControls();
+  }
+  function evaluateCameraFingerprint(currentFingerprint, requireStable) {
+    const changed = findChangedSquares(cameraBoard.baseline, currentFingerprint);
+    if (changed.length === 0 || changed.length > 4) {
+      cameraBoard.watchObservation = null;
+      cameraBoard.watchStableCount = 0;
+      if (!requireStable) {
+        setCameraStatus(changed.length === 0
+          ? "No clear board changes found. Make sure the move is complete, hands are clear, and the camera has not moved."
+          : `Changes on ${changed.length} squares. Wait for hands to leave the board, keep the camera still, then check again.`);
+      }
+      return;
+    }
+    const position = clonePosition();
+    const candidates = matchChangedSquares(changed, legalMoves(position), position);
+    if (candidates.length === 0) {
+      cameraBoard.watchObservation = null;
+      cameraBoard.watchStableCount = 0;
+      if (!requireStable) {
+        const names = changed.map(squareName).join(", ");
+        setCameraStatus(`Changed squares: ${names}. No legal move matches this position. Check the digital board or recalibrate, then try again.`);
+      }
+      return;
+    }
+    if (!requireStable) {
+      showDetectedMoves(currentFingerprint, changed, candidates);
+      return;
+    }
+    const signature = `${changed.join(",")}|${candidates.map(candidate =>
+      `${candidate.move.from}-${candidate.move.to}-${candidate.move.castle || ""}-${candidate.move.enPassant ? 1 : 0}`
+    ).join(",")}`;
+    if (signature === cameraBoard.watchObservation) {
+      cameraBoard.watchStableCount++;
+    } else {
+      cameraBoard.watchObservation = signature;
+      cameraBoard.watchStableCount = 1;
+    }
+    if (cameraBoard.watchStableCount >= 2) {
+      showDetectedMoves(currentFingerprint, changed, candidates);
+    } else {
+      setCameraStatus("A possible move is visible. Waiting briefly for the board and camera to settle...");
+    }
+  }
+  function checkCameraForMove() {
+    detectMoveButton.disabled = true;
+    cameraBoard.pendingFingerprint = null;
+    detectedMovesEl.replaceChildren();
+    try {
+      evaluateCameraFingerprint(captureCameraFingerprint(), false);
+    } catch (error) {
+      setCameraStatus(`Could not check the camera: ${error.message}`);
+    } finally {
+      updateCameraControls();
+      startCameraWatchTimer();
+    }
+  }
+  function watchCameraFrame() {
+    if (!cameraBoard.watchRequested || !cameraBoard.baseline || cameraBoard.pendingFingerprint) return;
+    try {
+      evaluateCameraFingerprint(captureCameraFingerprint(), true);
+    } catch (error) {
+      stopWatching();
+      setCameraStatus(`Camera watch stopped: ${error.message}`);
+      updateCameraControls();
+    }
+  }
+  function onCalibrationPointerDown(event) {
+    if (!cameraBoard.calibrating) return;
+    event.preventDefault();
+    const point = displayToSource(event.clientX, event.clientY);
+    if (!point) {
+      setCameraStatus("Tap inside the visible camera image, on a board corner.");
+      return;
+    }
+    cameraBoard.calibrationPoints.push(point);
+    const cornerNames = ["top-left (a8)", "top-right (h8)", "bottom-right (h1)", "bottom-left (a1)"];
+    if (cameraBoard.calibrationPoints.length === 4) {
+      cameraBoard.corners = cameraBoard.calibrationPoints.slice();
+      cameraBoard.calibrating = false;
+      cameraBoard.baseline = null;
+      overlayCanvas.classList.remove("calibrating");
+      setCameraStatus("Corners set. Capture the current board position. If the outline is off the board, tap Calibrate board and try again.");
+    } else {
+      const next = cornerNames[cameraBoard.calibrationPoints.length];
+      setCameraStatus(`Now tap the ${next} corner.`);
+    }
+    drawCalibrationOverlay();
+    updateCameraControls();
+  }
+  function capturePosition() {
+    try {
+      cameraBoard.baseline = captureCameraFingerprint();
+      cameraBoard.pendingFingerprint = null;
+      cameraBoard.watchObservation = null;
+      cameraBoard.watchStableCount = 0;
+      detectedMovesEl.replaceChildren();
+      setCameraStatus("Position captured. Tap Watch for moves to monitor automatically, or Check for move after the board settles.");
+      startCameraWatchTimer();
+    } catch (error) {
+      setCameraStatus(`Could not capture the position: ${error.message}`);
+    }
+    updateCameraControls();
+  }
   function refreshSuggestion() {
     game.suggestion = null;
     if (game.turn !== game.player) {
       moveEl.textContent = "Opponent to move";
-      statusEl.textContent = "Enter the opponent's move on the board when it is complete.";
+      statusEl.textContent = "Use Check for move after the opponent finishes, or enter their move on the board.";
       renderBoard();
       return;
     }
@@ -330,7 +669,7 @@
     } else {
       game.suggestion = move;
       moveEl.textContent = describeMove(move);
-      statusEl.textContent = "Highlighted on the board. Tap the suggested piece and destination to play it.";
+      statusEl.textContent = "Highlighted on the board. Play it on the real board, then let Watch for moves detect it or tap Check for move.";
     }
     renderBoard();
   }
@@ -339,10 +678,8 @@
     if (game.selected >= 0) {
       const move = legalMoves(clonePosition()).find(m => m.from === game.selected && m.to === square);
       if (move) {
-        saveHistory();
-        const next = apply(clonePosition(), move);
-        game.board = next.board; game.turn = next.turn; game.castling = next.castling; game.ep = next.ep;
-        game.selected = -1; refreshSuggestion(); return;
+        commitMove(move);
+        return;
       }
     }
     game.selected = piece && color(piece) === game.turn ? square : -1;
@@ -381,15 +718,57 @@
   root.querySelector("#player-side").addEventListener("change", event => {
     game.player = event.target.value; refreshSuggestion();
   });
+  overlayCanvas.addEventListener("pointerdown", onCalibrationPointerDown);
+  window.addEventListener("resize", drawCalibrationOverlay);
+  calibrateButton.addEventListener("click", () => {
+    stopWatching();
+    cameraBoard.corners = null;
+    cameraBoard.calibrationPoints = [];
+    cameraBoard.calibrating = true;
+    cameraBoard.baseline = null;
+    cameraBoard.pendingFingerprint = null;
+    detectedMovesEl.replaceChildren();
+    overlayCanvas.hidden = false;
+    overlayCanvas.classList.add("calibrating");
+    setCameraStatus("Tap the board corners clockwise: top-left (a8), top-right (h8), bottom-right (h1), then bottom-left (a1). Keep White at the bottom of the screen.");
+    drawCalibrationOverlay();
+    updateCameraControls();
+  });
+  capturePositionButton.addEventListener("click", capturePosition);
+  detectMoveButton.addEventListener("click", checkCameraForMove);
+  watchButton.addEventListener("click", () => {
+    if (cameraBoard.watchRequested) {
+      stopWatching();
+      setCameraStatus("Camera watching paused. Tap Watch for moves to resume.");
+    } else {
+      cameraBoard.watchRequested = true;
+      cameraBoard.watchObservation = null;
+      cameraBoard.watchStableCount = 0;
+      startCameraWatchTimer();
+      setCameraStatus("Watching for board changes. Keep the camera still; a possible move will appear for confirmation.");
+    }
+    updateCameraControls();
+  });
   root.querySelector("#undo-button").addEventListener("click", () => {
     const previous = game.history.pop();
     if (!previous) return;
     Object.assign(game, previous);
-    game.selected = -1; refreshSuggestion();
+    game.selected = -1;
+    stopWatching();
+    cameraBoard.baseline = null;
+    cameraBoard.pendingFingerprint = null;
+    setCameraStatus("Move undone on the digital board. Capture the current real-board position before checking again.");
+    updateCameraControls();
+    refreshSuggestion();
   });
   root.querySelector("#reset-button").addEventListener("click", () => {
     game.board = initialBoard(); game.turn = "w"; game.castling = { K: true, Q: true, k: true, q: true };
     game.ep = -1; game.selected = -1; game.suggestion = null; game.history = [];
+    stopWatching();
+    cameraBoard.baseline = null;
+    cameraBoard.pendingFingerprint = null;
+    setCameraStatus("Board reset. Capture the real-board position before checking for moves.");
+    updateCameraControls();
     refreshSuggestion();
   });
   root.querySelector("#camera-button").addEventListener("click", async event => {
@@ -397,23 +776,49 @@
     if (game.camera) {
       game.camera.getTracks().forEach(track => track.stop());
       game.camera = null;
-      root.querySelector("#video").srcObject = null;
-      root.querySelector("#video").hidden = true;
+      stopWatching();
+      videoEl.srcObject = null;
+      videoEl.hidden = true;
       root.querySelector("#video-empty").hidden = false;
+      overlayCanvas.hidden = true;
+      overlayCanvas.classList.remove("calibrating");
+      cameraBoard.corners = null;
+      cameraBoard.calibrationPoints = [];
+      cameraBoard.calibrating = false;
+      cameraBoard.baseline = null;
+      cameraBoard.pendingFingerprint = null;
+      detectedMovesEl.replaceChildren();
       button.textContent = "Start camera";
+      setCameraStatus("Camera stopped. Start it again and recalibrate when ready.");
+      updateCameraControls();
       return;
     }
+    let stream;
     try {
-      game.camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-      const video = root.querySelector("#video");
-      video.srcObject = game.camera; video.hidden = false;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("This browser does not support camera access. Open the HTTPS app in Safari.");
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      videoEl.srcObject = stream;
+      videoEl.hidden = false;
+      await videoEl.play();
+      game.camera = stream;
       root.querySelector("#video-empty").hidden = true;
       button.textContent = "Stop camera";
+      overlayCanvas.hidden = false;
+      setCameraStatus("Camera ready. Calibrate the board corners to begin.");
+      drawCalibrationOverlay();
+      updateCameraControls();
     } catch (error) {
-      statusEl.textContent = `Camera unavailable: ${error.message}`;
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      videoEl.srcObject = null;
+      videoEl.hidden = true;
+      root.querySelector("#video-empty").hidden = false;
+      setCameraStatus(`Camera unavailable: ${error.message}`);
     }
   });
   window.addEventListener("pagehide", () => {
+    stopWatching();
     if (game.camera) game.camera.getTracks().forEach(track => track.stop());
   });
   if ("serviceWorker" in navigator && window.isSecureContext) {

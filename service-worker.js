@@ -1,10 +1,11 @@
 "use strict";
 
-const CACHE_NAME = "chess-coach-shell-v2";
+const CACHE_NAME = "chess-coach-shell-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./app.js",
+  "./vision.js",
   "./manifest.webmanifest",
   "./icon.svg",
   "./apple-touch-icon.png"
