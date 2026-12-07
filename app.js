@@ -51,6 +51,7 @@ import {
     <style>
       #chess-coach{--panel:#1a211d;--muted:#9ba79e;--accent:#b7ed76;max-width:1120px;margin:auto;padding:24px;box-sizing:border-box}
       #chess-coach *{box-sizing:border-box}
+      #chess-coach [hidden]{display:none!important}
       #chess-coach .top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}
       #chess-coach .top-actions{display:flex;align-items:center;gap:14px}
       #chess-coach h1{font-size:clamp(23px,4vw,34px);margin:0;letter-spacing:-.04em}
@@ -74,7 +75,6 @@ import {
       #chess-coach video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
       #chess-coach .calibration-overlay{position:absolute;inset:0;width:100%;height:100%;z-index:2;touch-action:none}
       #chess-coach .calibration-overlay.calibrating{cursor:crosshair}
-      #chess-coach .video-empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--muted);font-size:14px}
       #chess-coach .section-title{font-size:17px;font-weight:700;margin:0 0 8px}
       #chess-coach .status{font-size:14px;line-height:1.5;color:#d9e0da;min-height:44px}
       #chess-coach .suggestion{background:#263628;border:1px solid #3a523b;border-radius:12px;padding:14px;margin:12px 0}
@@ -108,7 +108,6 @@ import {
         <div class="video-box" id="video-box">
           <video id="video" autoplay muted playsinline hidden></video>
           <canvas id="calibration-overlay" class="calibration-overlay" hidden></canvas>
-          <div class="video-empty" id="video-empty">Start the camera to begin<br>Allow camera access when asked</div>
         </div>
         <div class="controls">
           <button class="primary" id="camera-button">Start camera</button>
@@ -120,7 +119,7 @@ import {
           <button id="reset-button">Reset board</button>
         </div>
         <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
-        <div class="status" id="camera-status" role="status" aria-live="polite"></div>
+        <div class="status" id="camera-status" role="status" aria-live="polite">Camera is off. Tap Start camera and allow access to see the live view.</div>
         <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
           <div class="section-title">Your suggested move</div>
@@ -779,7 +778,6 @@ import {
       stopWatching();
       videoEl.srcObject = null;
       videoEl.hidden = true;
-      root.querySelector("#video-empty").hidden = false;
       overlayCanvas.hidden = true;
       overlayCanvas.classList.remove("calibrating");
       cameraBoard.corners = null;
@@ -803,7 +801,6 @@ import {
       videoEl.hidden = false;
       await videoEl.play();
       game.camera = stream;
-      root.querySelector("#video-empty").hidden = true;
       button.textContent = "Stop camera";
       overlayCanvas.hidden = false;
       setCameraStatus("Camera ready. Calibrate the board corners to begin.");
@@ -813,7 +810,6 @@ import {
       if (stream) stream.getTracks().forEach(track => track.stop());
       videoEl.srcObject = null;
       videoEl.hidden = true;
-      root.querySelector("#video-empty").hidden = false;
       setCameraStatus(`Camera unavailable: ${error.message}`);
     }
   });
