@@ -98,8 +98,9 @@ import {
     </header>
     <div class="layout">
       <section class="panel">
-        <div class="board-wrap"><div class="board" id="board" role="grid" aria-label="Chess board"></div></div>
-        <p class="board-note">Tap a piece, then its destination to update the digital position manually.</p>
+        <h2 class="section-title">Camera-tracked game position</h2>
+        <div class="board-wrap"><div class="board" id="board" role="grid" aria-label="Camera-tracked chess position"></div></div>
+        <p class="board-note">This mirrors the game state tracked from camera-detected moves. You can also tap a piece and its destination to correct it manually.</p>
       </section>
       <aside class="panel">
         <h2 class="section-title">Camera view</h2>
@@ -110,13 +111,13 @@ import {
         <div class="controls">
           <button class="primary" id="camera-button">Start camera</button>
           <button id="calibrate-button" disabled>Calibrate board</button>
-          <button id="capture-position-button" disabled>Capture position</button>
+          <button id="capture-position-button" disabled>Capture board baseline</button>
           <button id="watch-button" disabled>Watch for moves</button>
           <button id="detect-move-button" disabled>Check for move</button>
           <button id="undo-button">Undo</button>
           <button id="reset-button">Reset board</button>
         </div>
-        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. The suggested move appears on the camera view: green FROM and yellow TO. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
+        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. The suggested move appears on the camera view: green FROM and yellow TO. Capture a camera baseline, then tap Watch for moves to track both players automatically.</p>
         <div class="status" id="camera-status" role="status" aria-live="polite"></div>
         <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
@@ -129,7 +130,7 @@ import {
           <select id="player-side"><option value="w">White</option><option value="b">Black</option></select>
           <button class="primary" id="suggest-button">Suggest move</button>
         </div>
-        <p class="small">Camera move detection compares changed board squares with legal moves from the digital position; it does not identify piece types. Confirm every detected move. Suggestions use a shallow local search, not a tournament-strength engine.</p>
+        <p class="small">The camera tracks changed squares against the current game position; it does not identify piece types or recognize an arbitrary starting position. Start from the standard setup (or enter earlier moves manually). Watch for moves automatically applies a stable, unambiguous legal move; ambiguous detections still need confirmation. Suggestions use a shallow local search, not a tournament-strength engine.</p>
       </aside>
     </div>`;
 
@@ -569,7 +570,7 @@ import {
     if (cameraBoard.corners) {
       setCameraStatus(nextFingerprint
         ? "Move confirmed. The camera is ready to check the next move."
-        : "Move entered on the digital board. Capture this position before checking the camera again.");
+        : "Move entered manually on the tracked board. Capture a new camera baseline before watching again.");
     }
     updateCameraControls();
     refreshSuggestion();
@@ -648,7 +649,7 @@ import {
       cameraBoard.watchStableCount = 0;
       if (!requireStable) {
         const names = changed.map(squareName).join(", ");
-        setCameraStatus(`Changed squares: ${names}. No legal move matches this position. Check the digital board or recalibrate, then try again.`);
+        setCameraStatus(`Changed squares: ${names}. No legal move matches the tracked position. Correct the position or recalibrate, then try again.`);
       }
       return;
     }
@@ -666,7 +667,14 @@ import {
       cameraBoard.watchStableCount = 1;
     }
     if (cameraBoard.watchStableCount >= 2) {
-      showDetectedMoves(currentFingerprint, changed, candidates);
+      if (candidates.length === 1) {
+        const move = candidates[0].move;
+        const description = describeMove(move);
+        commitMove(move, currentFingerprint);
+        setCameraStatus(`Camera tracked ${description}. The game position is updated; it will check for the next move.`);
+      } else {
+        showDetectedMoves(currentFingerprint, changed, candidates);
+      }
     } else {
       setCameraStatus("A possible move is visible. Waiting briefly for the board and camera to settle...");
     }
@@ -724,7 +732,7 @@ import {
       cameraBoard.watchObservation = null;
       cameraBoard.watchStableCount = 0;
       detectedMovesEl.replaceChildren();
-      setCameraStatus("Position captured. Tap Watch for moves to monitor automatically, or Check for move after the board settles.");
+      setCameraStatus("Camera baseline captured. The physical board must match the tracked position; piece identities are not recognized. Watch for moves to track legal moves automatically.");
       startCameraWatchTimer();
     } catch (error) {
       setCameraStatus(`Could not capture the position: ${error.message}`);
@@ -735,7 +743,7 @@ import {
     game.suggestion = null;
     if (game.turn !== game.player) {
       moveEl.textContent = "Opponent to move";
-      statusEl.textContent = "Use Check for move after the opponent finishes, or enter their move on the board.";
+      statusEl.textContent = "Watch for moves will track the opponent's move. Use Check for move for a one-time scan.";
       renderBoard();
       drawCalibrationOverlay();
       return;
@@ -833,7 +841,7 @@ import {
       cameraBoard.watchObservation = null;
       cameraBoard.watchStableCount = 0;
       startCameraWatchTimer();
-      setCameraStatus("Watching for board changes. Keep the camera still; a possible move will appear for confirmation.");
+      setCameraStatus("Watching for board changes. Stable, unambiguous legal moves are applied automatically; ambiguous moves need confirmation.");
     }
     updateCameraControls();
   });
@@ -845,7 +853,7 @@ import {
     stopWatching();
     cameraBoard.baseline = null;
     cameraBoard.pendingFingerprint = null;
-    setCameraStatus("Move undone on the digital board. Capture the current real-board position before checking again.");
+    setCameraStatus("Move undone in the tracked position. Capture a new camera baseline before watching again.");
     updateCameraControls();
     refreshSuggestion();
   });
@@ -855,7 +863,7 @@ import {
     stopWatching();
     cameraBoard.baseline = null;
     cameraBoard.pendingFingerprint = null;
-    setCameraStatus("Board reset. Capture the real-board position before checking for moves.");
+    setCameraStatus("Board reset. Capture a new camera baseline before watching for moves.");
     updateCameraControls();
     refreshSuggestion();
   });

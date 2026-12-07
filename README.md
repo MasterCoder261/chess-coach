@@ -1,16 +1,16 @@
 # Chess Coach
 
-Chess Coach is an installable web-app prototype for tracking an over-the-board game. It can compare camera views of the board to suggest a move, let you confirm it, and highlight a basic local move suggestion.
+Chess Coach is an installable web-app prototype for tracking an over-the-board game. It compares camera views against legal moves, tracks stable move changes, and highlights a basic local move suggestion.
 
 ## Detect a move with the camera
 
 1. Mount the phone above the board and keep it steady. Use a standard board orientation with White's back rank along the bottom of the camera view.
 2. Tap **Start camera**, allow camera access, then tap **Calibrate board**.
 3. Tap the four board corners clockwise: top-left (`a8`), top-right (`h8`), bottom-right (`h1`), bottom-left (`a1`).
-4. The digital board starts from the standard opening position. Tap **Capture position** only when the real board matches it (manually enter earlier moves first if joining a game in progress).
-5. When it is your turn, the camera view marks the suggested source square green (**FROM**) and destination square yellow (**TO**). Tap **Watch for moves** to monitor the board automatically. Or, after a physical move is finished and hands are clear, tap **Check for move** for a one-time scan. Confirm any suggested move.
+4. The tracked game starts from the standard opening position. Tap **Capture board baseline** only when the real board matches it (manually enter earlier moves first if joining a game in progress). Capturing a baseline does not recognize the pieces; it records an image for later move comparison.
+5. The camera view marks the suggested source square green (**FROM**) and destination square yellow (**TO**). Tap **Watch for moves** to track both players: after a stable, unambiguous legal move, the app updates the tracked position and suggests the next move. If more than one move could match, choose the correct confirmation. **Check for move** performs a one-time scan and asks you to confirm.
 
-Camera frames are processed locally in the browser. The prototype compares changed square images against legal moves; it does not identify piece shapes. Keep lighting and camera position steady, and verify every detection. If you enter a move by tapping the digital board, capture the real-board position again before the next camera check.
+Camera frames are processed locally in the browser. The prototype compares changed square images against legal moves; it does not identify piece shapes or reconstruct an arbitrary mid-game position. Keep lighting and camera position steady. If you enter a move by tapping the tracked board, capture a new baseline before the next camera check.
 
 ## Install on an iPhone
 
@@ -38,7 +38,7 @@ For local development on a computer with Python, run `py -m http.server 8000`, t
 
 ## Current prototype limits
 
-- Camera move detection is experimental and expects a steady, calibrated view; ambiguous changes need manual correction.
-- It tracks changed squares against the current digital position rather than recognizing each piece from its appearance.
+- Camera move detection is experimental and expects a steady, calibrated view; ambiguous changes need manual confirmation.
+- It tracks changed squares against the current game position rather than recognizing each piece from its appearance. Start from the standard setup or manually enter earlier moves.
 - Suggestions use a shallow local search, not a strong chess engine.
 - This is a web app, not an App Store IPA.
