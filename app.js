@@ -49,7 +49,7 @@ import {
   document.body.style.cssText = "margin:0;min-height:100vh;background:#101512;color:#f2f4ef;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
   root.innerHTML = `
     <style>
-      #chess-coach{--panel:#1a211d;--muted:#9ba79e;--accent:#b7ed76;max-width:1120px;margin:auto;padding:24px;box-sizing:border-box}
+      #chess-coach{--panel:#1a211d;--muted:#9ba79e;--accent:#b7ed76;max-width:1120px;margin:auto;padding:24px;box-sizing:border-box;touch-action:manipulation}
       #chess-coach *{box-sizing:border-box}
       #chess-coach [hidden]{display:none!important}
       #chess-coach .top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}
@@ -118,7 +118,7 @@ import {
           <button id="undo-button">Undo</button>
           <button id="reset-button">Reset board</button>
         </div>
-        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
+        <p class="small" id="camera-help">Set the phone steady over the board. Calibrate by tapping its corners clockwise from the top-left (a8), with White’s back rank along the bottom of the screen. The suggested move appears on the camera view: green FROM and yellow TO. Capture the position, then tap Watch for moves to monitor automatically, or Check for move for a one-time scan.</p>
         <div class="status" id="camera-status" role="status" aria-live="polite"></div>
         <div class="controls" id="detected-moves"></div>
         <div class="suggestion">
@@ -179,6 +179,48 @@ import {
       y: mapping.offsetY + point.y * mapping.scale
     };
   }
+  function drawSuggestedCameraMove(mapping) {
+    if (!cameraBoard.corners || !game.suggestion) return;
+    const drawSquare = (square, label, fill, stroke) => {
+      const file = square % 8, rank = Math.floor(square / 8), topRow = 7 - rank;
+      const boardPoints = [
+        [file / 8, topRow / 8],
+        [(file + 1) / 8, topRow / 8],
+        [(file + 1) / 8, (topRow + 1) / 8],
+        [file / 8, (topRow + 1) / 8]
+      ];
+      const points = boardPoints.map(([u, v]) =>
+        sourceToDisplay(interpolateBoardPoint(cameraBoard.corners, u, v), mapping));
+      overlayContext.beginPath();
+      overlayContext.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach(point => overlayContext.lineTo(point.x, point.y));
+      overlayContext.closePath();
+      overlayContext.fillStyle = fill;
+      overlayContext.fill();
+      overlayContext.strokeStyle = stroke;
+      overlayContext.lineWidth = 3;
+      overlayContext.stroke();
+
+      const squareWidth = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+      const fontSize = Math.max(7, Math.min(10, squareWidth * 0.2));
+      const center = sourceToDisplay(
+        interpolateBoardPoint(cameraBoard.corners, (file + 0.5) / 8, (topRow + 0.22) / 8),
+        mapping
+      );
+      overlayContext.font = `bold ${fontSize}px system-ui`;
+      overlayContext.textAlign = "center";
+      overlayContext.textBaseline = "middle";
+      const badgeWidth = overlayContext.measureText(label).width + 6;
+      const badgeHeight = fontSize + 4;
+      overlayContext.fillStyle = "rgba(16,21,18,0.88)";
+      overlayContext.fillRect(center.x - badgeWidth / 2, center.y - badgeHeight / 2, badgeWidth, badgeHeight);
+      overlayContext.fillStyle = "#ffffff";
+      overlayContext.fillText(label, center.x, center.y);
+    };
+
+    drawSquare(game.suggestion.from, "FROM", "rgba(72,245,154,0.34)", "#48f59a");
+    drawSquare(game.suggestion.to, "TO", "rgba(255,209,102,0.4)", "#ffd166");
+  }
   function displayToSource(clientX, clientY) {
     const mapping = videoMapping();
     if (!mapping) return null;
@@ -217,6 +259,7 @@ import {
       overlayContext.lineWidth = 3;
       overlayContext.stroke();
     }
+    drawSuggestedCameraMove(mapping);
     displayed.forEach((point, index) => {
       overlayContext.beginPath();
       overlayContext.arc(point.x, point.y, 7, 0, Math.PI * 2);
@@ -698,6 +741,7 @@ import {
       moveEl.textContent = "Opponent to move";
       statusEl.textContent = "Use Check for move after the opponent finishes, or enter their move on the board.";
       renderBoard();
+      drawCalibrationOverlay();
       return;
     }
     const position = clonePosition(), move = chooseMove(position, game.player);
@@ -710,6 +754,7 @@ import {
       statusEl.textContent = "Highlighted on the board. Play it on the real board, then let Watch for moves detect it or tap Check for move.";
     }
     renderBoard();
+    drawCalibrationOverlay();
   }
   function onSquare(square) {
     const piece = game.board[square];
