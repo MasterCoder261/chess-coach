@@ -64,8 +64,6 @@ import {
       #chess-coach .light{background:#dce4ca;color:#172019}
       #chess-coach .dark{background:#70866a;color:#101812}
       #chess-coach .square.selected{box-shadow:inset 0 0 0 5px #f4d35e;z-index:1}
-      #chess-coach .square.from{box-shadow:inset 0 0 0 5px #b7ed76;z-index:1}
-      #chess-coach .square.to:after{content:"";position:absolute;width:24%;height:24%;border-radius:50%;background:#b7ed76aa}
       #chess-coach .square.legal-target:after{content:"";position:absolute;width:18%;height:18%;border-radius:50%;background:#18231666}
       #chess-coach .coord{position:absolute;font:600 10px/1 system-ui;opacity:.72}
       #chess-coach .file{right:4px;bottom:3px}
@@ -532,8 +530,6 @@ import {
         button.setAttribute("aria-label", `${squareName(square)}${game.board[square] ? ` ${game.board[square]}` : " empty"}`);
         if (game.selected === square) button.classList.add("selected");
         if (destinations.includes(square)) button.classList.add("legal-target");
-        if (game.suggestion && game.suggestion.from === square) button.classList.add("from");
-        if (game.suggestion && game.suggestion.to === square) button.classList.add("to");
         if (game.board[square]) button.textContent = PIECES[game.board[square]];
         if (file === 0) {
           const rankLabel = document.createElement("span"); rankLabel.className = "coord rank";
@@ -751,7 +747,7 @@ import {
     } else {
       game.suggestion = move;
       moveEl.textContent = describeMove(move);
-      statusEl.textContent = "Highlighted on the board. Play it on the real board, then let Watch for moves detect it or tap Check for move.";
+      statusEl.textContent = "The camera view marks the suggested source square green and destination square yellow after calibration.";
     }
     renderBoard();
     drawCalibrationOverlay();
@@ -771,9 +767,12 @@ import {
   root.querySelector("#suggest-button").addEventListener("click", () => {
     refreshSuggestion();
     if (game.suggestion) {
-      statusEl.textContent = `${describeMove(game.suggestion)} is highlighted on the board. Play it on the real board, then confirm it.`;
+      statusEl.textContent = `${describeMove(game.suggestion)} is marked on the camera view: green FROM, yellow TO.`;
+      if (!game.camera || !cameraBoard.corners) {
+        setCameraStatus("Start the camera and calibrate the board to see the move highlighted in the preview.");
+      }
     }
-    boardEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    root.querySelector("#video-box").scrollIntoView({ behavior: "auto", block: "center" });
   });
   window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
