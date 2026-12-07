@@ -689,7 +689,7 @@ import {
     if (game.suggestion) {
       statusEl.textContent = `${describeMove(game.suggestion)} is highlighted on the board. Play it on the real board, then confirm it.`;
     }
-    root.querySelector(".suggestion").scrollIntoView({ behavior: "smooth", block: "center" });
+    boardEl.scrollIntoView({ behavior: "smooth", block: "center" });
   });
   window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
