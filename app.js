@@ -124,7 +124,7 @@ import {
         <div class="suggestion">
           <div class="section-title">Your suggested move</div>
           <div class="move" id="move-label">Waiting for position</div>
-          <div class="status" id="status"></div>
+          <div class="status" id="status" role="status" aria-live="polite"></div>
         </div>
         <div class="controls">
           <label for="player-side">You play</label>
@@ -684,7 +684,13 @@ import {
     game.selected = piece && color(piece) === game.turn ? square : -1;
     renderBoard();
   }
-  root.querySelector("#suggest-button").addEventListener("click", refreshSuggestion);
+  root.querySelector("#suggest-button").addEventListener("click", () => {
+    refreshSuggestion();
+    if (game.suggestion) {
+      statusEl.textContent = `${describeMove(game.suggestion)} is highlighted on the board. Play it on the real board, then confirm it.`;
+    }
+    root.querySelector(".suggestion").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
   window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
     pendingInstallPrompt = event;
