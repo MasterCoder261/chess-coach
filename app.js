@@ -131,7 +131,7 @@ import {
           <select id="player-side"><option value="w">White</option><option value="b">Black</option></select>
           <button class="primary" id="suggest-button">Suggest move</button>
         </div>
-        <p class="small">Camera move detection compares changed board squares with legal moves from the digital position; it does not identify piece types. Confirm every detected move. Suggestions use a lightweight local heuristic, not a tournament-strength engine.</p>
+        <p class="small">Camera move detection compares changed board squares with legal moves from the digital position; it does not identify piece types. Confirm every detected move. Suggestions use a shallow local search, not a tournament-strength engine.</p>
       </aside>
     </div>`;
 
@@ -417,25 +417,64 @@ import {
       const advance = side === "w" ? y : 7 - y;
       const center = 7 - (Math.abs(3.5 - x) + Math.abs(3.5 - y));
       let value = VALUE[type];
-      if (type === "p") value += advance * 7;
-      if (type === "n" || type === "b") value += center * 4;
+      if (type === "p") {
+        value += advance * 7;
+        if (x === 3 || x === 4) value += y >= 2 && y <= 5 ? 24 : 12;
+        if (y === 3 || y === 4) value += 12;
+      }
+      if (type === "n" || type === "b") {
+        value += center * 4;
+        if (y !== (side === "w" ? 0 : 7)) value += 8;
+      }
       score += side === perspective ? value : -value;
     }
     return score;
+  }
+  function search(position, depth, alpha, beta, perspective) {
+    const moves = legalMoves(position);
+    if (!moves.length) {
+      if (!inCheck(position, position.turn)) return 0;
+      return position.turn === perspective ? -100000 : 100000;
+    }
+    if (depth === 0) return evaluate(position, perspective);
+
+    const maximizing = position.turn === perspective;
+    let bestScore = maximizing ? -Infinity : Infinity;
+    for (const move of moves) {
+      const score = search(apply(position, move), depth - 1, alpha, beta, perspective);
+      if (maximizing) {
+        bestScore = Math.max(bestScore, score);
+        alpha = Math.max(alpha, bestScore);
+      } else {
+        bestScore = Math.min(bestScore, score);
+        beta = Math.min(beta, bestScore);
+      }
+      if (beta <= alpha) break;
+    }
+    return bestScore;
   }
   function chooseMove(position, side) {
     const moves = legalMoves(position);
     if (!moves.length) return null;
     let best = null, bestScore = -Infinity;
+    let alpha = -Infinity;
     for (const move of moves) {
-      const next = apply(position, move);
-      const score = evaluate(next, side) + (position.board[move.to] ? 12 : 0);
+      const score = search(apply(position, move), 2, alpha, Infinity, side);
       if (score > bestScore) { bestScore = score; best = move; }
+      alpha = Math.max(alpha, bestScore);
     }
     return best;
   }
   function describeMove(move) {
-    return `${squareName(move.from)} \u2192 ${squareName(move.to)}${move.promotion ? "=Q" : ""}`;
+    const piece = game.board[move.from];
+    const names = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+    const from = squareName(move.from), to = squareName(move.to);
+    const sameFile = move.from % 8 === move.to % 8;
+    const ranksMoved = Math.abs(Math.floor(move.from / 8) - Math.floor(move.to / 8));
+    const direction = piece && piece.toLowerCase() === "p" && sameFile
+      ? ` (${ranksMoved} ${ranksMoved === 1 ? "square" : "squares"} forward)`
+      : "";
+    return `Move your ${names[piece.toLowerCase()]} from ${from} to ${to}${direction}${move.promotion ? " and promote to a queen" : ""}`;
   }
   function renderBoard() {
     boardEl.replaceChildren();

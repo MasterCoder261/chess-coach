@@ -40,5 +40,5 @@ For local development on a computer with Python, run `py -m http.server 8000`, t
 
 - Camera move detection is experimental and expects a steady, calibrated view; ambiguous changes need manual correction.
 - It tracks changed squares against the current digital position rather than recognizing each piece from its appearance.
-- Suggestions use a lightweight local heuristic, not a strong chess engine.
+- Suggestions use a shallow local search, not a strong chess engine.
 - This is a web app, not an App Store IPA.
